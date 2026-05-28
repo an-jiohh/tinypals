@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { createRequire } from "node:module";
 import { APP_DISPLAY_NAME } from "./appIdentity";
-import packageJson from "../../package.json";
+
+const require = createRequire(import.meta.url);
+const buildConfig = require("../../electron-builder.config.cjs");
 
 describe("app identity", () => {
   it("uses TinyPals as the visible app name", () => {
@@ -8,8 +11,8 @@ describe("app identity", () => {
   });
 
   it("keeps package metadata aligned with the visible app name", () => {
-    expect(packageJson.build.productName).toBe(APP_DISPLAY_NAME);
-    expect(packageJson.build.mac.icon).toBe("build/icon.icns");
-    expect(packageJson.build.win.icon).toBe("build/icon.ico");
+    expect(buildConfig.productName).toBe(APP_DISPLAY_NAME);
+    expect(buildConfig.mac.icon).toBe("build/icon.icns");
+    expect(buildConfig.win.icon).toBe("build/icon.ico");
   });
 });
