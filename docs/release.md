@@ -163,24 +163,120 @@ macOS에서는 signing/notarization이 준비되지 않은 빌드가 실제 사�
 
 ## Signing과 Notarization
 
-운영 배포 전에는 platform별 signing 전략을 정해야 합니다.
+릴리스 workflow는 signing-ready 상태입니다. 기본값에서는 signing secret이 없어도 기존처럼
+릴리스 메타데이터와 installer를 만들 수 있고, GitHub repository variable
+`TINYPALS_REQUIRE_SIGNING=true`를 켜면 release 빌드에서 signing 누락을 실패로 처리합니다.
 
-macOS:
+`CSC_IDENTITY_AUTO_DISCOVERY=false`를 유지하므로 GitHub Actions runner에 우연히 설치된
+인증서를 자동으로 사용하지 않습니다. 운영 릴리스는 아래 secrets와 variables로 명시한
+인증서만 사용해야 합니다.
 
-- Developer ID Application 인증서
-- notarization용 Apple 계정 또는 App Store Connect API key
-- GitHub Actions secret 구성
-- notarization 완료 여부 확인
+### macOS Developer ID signing
 
-Windows:
+macOS에서 Gatekeeper 설치 경고를 줄이려면 앱 서명과 notarization이 모두 필요합니다.
 
-- 코드 서명 인증서
-- NSIS installer 서명 여부
-- SmartScreen 평판 영향 확인
+준비 항목:
 
-현재 workflow는 `CSC_IDENTITY_AUTO_DISCOVERY=false`를 사용합니다. signing secret이
-준비되기 전에는 릴리스 메타데이터와 UI 흐름까지만 검증하고, macOS 자동 설치 완료를
-성공 기준으로 두지 않습니다.
+- Apple Developer Program 가입
+- `Developer ID Application` 인증서 생성
+- Keychain Access에서 인증서를 `.p12`로 export하고 비밀번호 설정
+- App Store Connect API key 생성
+- API key의 `.p8` 파일 내용 보관
+
+`.p12` 인증서는 base64로 인코딩해서 GitHub secret에 넣습니다.
+
+```bash
+base64 -i DeveloperIDApplication.p12 | pbcopy
+```
+
+GitHub repository settings의 `Settings -> Secrets and variables -> Actions`에 다음을
+추가합니다.
+
+Secrets:
+
+- `MAC_CSC_LINK`: base64 encoded `.p12`
+- `MAC_CSC_KEY_PASSWORD`: `.p12` export password
+- `APPLE_API_KEY_CONTENT`: App Store Connect `.p8` 파일 내용
+- `APPLE_API_KEY_ID`: App Store Connect key id
+- `APPLE_API_ISSUER`: App Store Connect issuer id
+
+Variables:
+
+- `TINYPALS_REQUIRE_SIGNING`: `true`
+
+workflow는 `APPLE_API_KEY_CONTENT`를 runner의 임시 `.p8` 파일로 쓰고, electron-builder가
+요구하는 `APPLE_API_KEY` 경로로 전달합니다.
+
+macOS release 검증:
+
+```bash
+codesign --verify --deep --strict --verbose=2 "TinyPals.app"
+spctl --assess --type execute --verbose "TinyPals.app"
+```
+
+GitHub Actions 로그에서는 `notarization successful` 또는 notarization 성공 메시지를
+확인합니다.
+
+### Windows code signing
+
+Windows는 GitHub Releases 배포를 유지하고 Azure Artifact Signing을 기본 signing 경로로
+둡니다. Microsoft Store 배포가 아니면 SmartScreen은 게시자와 파일 평판을 함께 보므로,
+서명된 새 앱이나 새 installer도 평판이 쌓이기 전까지 경고가 남을 수 있습니다.
+
+권장 경로:
+
+- Azure Artifact Signing 계정 생성
+- identity validation 완료
+- certificate profile 생성
+- GitHub Actions에서 사용할 Entra application 또는 federated credential 구성
+
+GitHub repository settings에 다음을 추가합니다.
+
+Secrets:
+
+- `AZURE_TENANT_ID`
+- `AZURE_CLIENT_ID`
+- `AZURE_CLIENT_SECRET`
+
+Variables:
+
+- `AZURE_TRUSTED_SIGNING_ENDPOINT`
+- `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`
+- `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`
+- `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME`
+- `TINYPALS_REQUIRE_SIGNING`: `true`
+
+Azure Artifact Signing을 사용할 수 없는 계정/지역이면 전통적인 Windows code signing
+certificate를 사용할 수 있습니다. 이 경우 Azure variables는 비워두고 다음 secrets를
+사용합니다.
+
+- `WIN_CSC_LINK`: base64 encoded `.pfx`
+- `WIN_CSC_KEY_PASSWORD`: `.pfx` password
+
+Windows release 검증:
+
+```powershell
+Get-AuthenticodeSignature .\TinyPals-Setup.exe
+```
+
+또는 Windows SDK가 설치된 환경에서 다음을 확인합니다.
+
+```powershell
+signtool verify /pa .\TinyPals-Setup.exe
+```
+
+### Signing 강제 활성화 순서
+
+1. macOS와 Windows signing 계정/인증서를 준비합니다.
+2. GitHub Actions secrets와 variables를 모두 등록합니다.
+3. `TINYPALS_REQUIRE_SIGNING=true`를 설정합니다.
+4. 다음 `vX.Y.Z` 태그 릴리스에서 `Release` workflow를 실행합니다.
+5. signing 또는 notarization secret이 빠져 있으면 workflow가 실패해야 합니다.
+6. 성공한 draft release의 macOS/Windows asset 서명을 검증한 뒤 public release로 공개합니다.
+
+계정/인증서가 준비되기 전에는 `TINYPALS_REQUIRE_SIGNING`을 비워두거나 `false`로 유지합니다.
+이 상태의 릴리스는 설치 경고 제거를 보장하지 않고, 업데이트 메타데이터와 UI 흐름 검증용으로만
+사용합니다.
 
 ## 문제 해결 체크리스트
 
